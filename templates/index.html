@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PilahCerdas — Klasifikasi Sampah CNN MobileNetV2</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>PilahCerdas</h1>
+          <p class="subtitle">Klasifikasi Sampah &amp; Panduan Daur Ulang Berbasis CNN MobileNetV2</p>
+        </div>
+      </div>
+      <span class="status-pill {{ 'ready' if model_ready else 'warn' }}">
+        {{ 'Model Siap' if model_ready else 'Model Belum Dimuat' }}
+      </span>
+    </div>
+  </header>
+
+  <main class="container">
+    {% if not model_ready %}
+    <div class="alert alert-warning">
+      <strong>Perhatian:</strong> {{ model_error }}
+    </div>
+    {% endif %}
+
+    <section class="grid-main">
+      <!-- Panel Input -->
+      <div class="card">
+        <h2>1. Masukkan Foto Sampah</h2>
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="upload">Unggah File</button>
+          <button type="button" class="tab-btn" data-tab="camera">Kamera Langsung</button>
+        </div>
+
+        <!-- Tab Unggah -->
+        <div id="tab-upload" class="tab-panel active">
+          <label class="dropzone" id="dropzone" for="file-input">
+            <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" hidden />
+            <div class="dropzone-text">
+              <strong>Klik untuk memilih gambar</strong> atau seret ke sini
+              <span>Format: JPG, PNG, WEBP &bull; Maksimal 5 MB</span>
+            </div>
+          </label>
+        </div>
+
+        <!-- Tab Kamera -->
+        <div id="tab-camera" class="tab-panel">
+          <div class="camera-box">
+            <video id="camera-video" autoplay playsinline></video>
+            <canvas id="camera-canvas" hidden></canvas>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary" id="btn-start-cam">Aktifkan Kamera</button>
+            <button type="button" class="btn btn-primary" id="btn-capture-cam" disabled>Ambil Foto</button>
+          </div>
+        </div>
+
+        <!-- Preview -->
+        <div class="preview-wrap" id="preview-wrap" hidden>
+          <img id="preview-img" alt="Pratinjau gambar sampah" />
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="btn-predict">Klasifikasikan Sekarang</button>
+            <button type="button" class="btn btn-ghost" id="btn-reset">Ganti Foto</button>
+          </div>
+        </div>
+
+        <div id="error-box" class="alert alert-error" hidden></div>
+        <div id="loading-box" class="loading" hidden>
+          <span class="spinner"></span> Menganalisis gambar dengan CNN MobileNetV2...
+        </div>
+      </div>
+
+      <!-- Panel Hasil -->
+      <div class="card" id="result-card">
+        <h2>2. Hasil Prediksi &amp; Rekomendasi</h2>
+
+        <div id="result-empty" class="empty-state">
+          <p>Hasil prediksi label, tingkat kepercayaan (<em>confidence</em>), serta panduan tempat sampah yang tepat akan tampil di sini.</p>
+          <div class="class-chips">
+            {% for key, info in classes.items() %}
+              <span class="chip">{{ info.label_id }}</span>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div id="result-content" hidden>
+          <div class="result-top">
+            <div>
+              <span class="kicker">Prediksi Utama</span>
+              <h3 id="res-label">-</h3>
+            </div>
+            <div class="conf-badge" id="res-conf">0%</div>
+          </div>
+
+          <div class="bin-banner" id="res-bin-banner">
+            <span class="bin-tag" id="res-category">-</span>
+            <strong id="res-bin-name">-</strong>
+          </div>
+
+          <div id="res-warning" class="alert alert-warning" hidden>
+            <strong>Tingkat kepercayaan rendah (&lt; 60%):</strong> Objek mungkin buram, terlalu jauh, atau bukan termasuk dalam 6 kategori dataset. Coba ambil ulang dengan pencahayaan lebih jelas.
+          </div>
+
+          <p class="impact-text" id="res-impact"></p>
+
+          <h4>3 Probabilitas Teratas</h4>
+          <div id="res-top3" class="bars"></div>
+
+          <h4>Panduan Pembuangan &amp; Daur Ulang</h4>
+          <ul id="res-tips" class="tips-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="card info-strip">
+      <h3>Tentang Dataset &amp; Model</h3>
+      <p>
+        Aplikasi ini menggunakan <strong>MobileNetV2 (Transfer Learning)</strong> yang dilatih pada dataset publik
+        <a href="https://www.kaggle.com/datasets/farzadnekouei/trash-type-image-dataset" target="_blank" rel="noopener">
+          Garbage Image Dataset (Kaggle)
+        </a>
+        berjumlah <strong>2.527 citra</strong> (6 kelas: kardus, kaca, logam, kertas, plastik, dan residu/trash)
+        dengan pembagian 70% latih, 15% validasi, dan 15% uji serta penanganan <em>class imbalance</em>.
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      Proyek UAS Kecerdasan Buatan &bull; D3 Manajemen Informatika &bull; Polinema PSDKU Kediri
+    </div>
+  </footer>
+
+  <script>
+    const tabs = document.querySelectorAll(".tab-btn");
+    const panels = document.querySelectorAll(".tab-panel");
+    const fileInput = document.getElementById("file-input");
+    const dropzone = document.getElementById("dropzone");
+    const previewWrap = document.getElementById("preview-wrap");
+    const previewImg = document.getElementById("preview-img");
+    const btnPredict = document.getElementById("btn-predict");
+    const btnReset = document.getElementById("btn-reset");
+    const errorBox = document.getElementById("error-box");
+    const loadingBox = document.getElementById("loading-box");
+    const resultEmpty = document.getElementById("result-empty");
+    const resultContent = document.getElementById("result-content");
+
+    const video = document.getElementById("camera-video");
+    const canvas = document.getElementById("camera-canvas");
+    const btnStartCam = document.getElementById("btn-start-cam");
+    const btnCaptureCam = document.getElementById("btn-capture-cam");
+
+    let selectedFile = null;
+    let capturedBase64 = null;
+    let camStream = null;
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.hidden = false;
+    }
+
+    function clearError() {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    }
+
+    function stopCamera() {
+      if (camStream) {
+        camStream.getTracks().forEach(t => t.stop());
+        camStream = null;
+      }
+      video.srcObject = null;
+      btnCaptureCam.disabled = true;
+    }
+
+    tabs.forEach(btn => {
+      btn.addEventListener("click", () => {
+        tabs.forEach(b => b.classList.remove("active"));
+        panels.forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+        clearError();
+        if (btn.dataset.tab !== "camera") stopCamera();
+      });
+    });
+
+    function handleFile(file) {
+      clearError();
+      if (!file) return;
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        showError("Format file tidak didukung. Pilih JPG, PNG, atau WEBP.");
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        showError("Ukuran file melebihi 5 MB.");
+        return;
+      }
+      selectedFile = file;
+      capturedBase64 = null;
+      const reader = new FileReader();
+      reader.onload = e => {
+        previewImg.src = e.target.result;
+        previewWrap.hidden = false;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    fileInput.addEventListener("change", () => handleFile(fileInput.files[0]));
+
+    dropzone.addEventListener("dragover", e => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    btnStartCam.addEventListener("click", async () => {
+      clearError();
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false
+        });
+        video.srcObject = camStream;
+        btnCaptureCam.disabled = false;
+      } catch (err) {
+        showError("Tidak dapat mengakses kamera. Pastikan izin kamera aktif atau gunakan tab Unggah File.");
+      }
+    });
+
+    btnCaptureCam.addEventListener("click", () => {
+      if (!camStream) return;
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      capturedBase64 = canvas.toDataURL("image/jpeg", 0.9);
+      selectedFile = null;
+      previewImg.src = capturedBase64;
+      previewWrap.hidden = false;
+      stopCamera();
+    });
+
+    btnReset.addEventListener("click", () => {
+      selectedFile = null;
+      capturedBase64 = null;
+      fileInput.value = "";
+      previewWrap.hidden = true;
+      resultContent.hidden = true;
+      resultEmpty.hidden = false;
+      clearError();
+    });
+
+    btnPredict.addEventListener("click", async () => {
+      clearError();
+      if (!selectedFile && !capturedBase64) {
+        showError("Pilih foto atau ambil gambar kamera terlebih dahulu.");
+        return;
+      }
+
+      loadingBox.hidden = false;
+      btnPredict.disabled = true;
+
+      try {
+        let resp;
+        if (selectedFile) {
+          const fd = new FormData();
+          fd.append("file", selectedFile);
+          resp = await fetch("/predict", { method: "POST", body: fd });
+        } else {
+          resp = await fetch("/predict", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ image_base64: capturedBase64 })
+          });
+        }
+
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || "Prediksi gagal dijalankan.");
+        }
+
+        const p = data.prediction;
+        document.getElementById("res-label").textContent = p.label_id;
+        document.getElementById("res-conf").textContent = p.confidence.toFixed(1) + "%";
+        document.getElementById("res-category").textContent = p.category;
+        document.getElementById("res-bin-name").textContent = p.bin_name;
+        document.getElementById("res-bin-banner").style.borderLeftColor = p.bin_color;
+        document.getElementById("res-impact").textContent = p.impact;
+        document.getElementById("res-warning").hidden = !p.low_confidence;
+
+        const top3El = document.getElementById("res-top3");
+        top3El.innerHTML = "";
+        data.top_3.forEach(item => {
+          const row = document.createElement("div");
+          row.className = "bar-row";
+          row.innerHTML = `
+            <div class="bar-meta">
+              <span>${item.label_id}</span>
+              <strong>${item.confidence.toFixed(1)}%</strong>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${Math.max(2, item.confidence)}%"></div>
+            </div>`;
+          top3El.appendChild(row);
+        });
+
+        const tipsEl = document.getElementById("res-tips");
+        tipsEl.innerHTML = "";
+        p.tips.forEach(t => {
+          const li = document.createElement("li");
+          li.textContent = t;
+          tipsEl.appendChild(li);
+        });
+
+        resultEmpty.hidden = true;
+        resultContent.hidden = false;
+      } catch (err) {
+        showError(err.message || "Gagal terhubung ke server prediksi.");
+      } finally {
+        loadingBox.hidden = true;
+        btnPredict.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
